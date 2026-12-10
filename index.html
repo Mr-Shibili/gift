@@ -31,6 +31,7 @@ button.small{font-size:15px;padding:8px 16px;box-shadow:none;background:rgba(0,0
 #cap{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 34px);text-align:center;font-size:20px;font-weight:600;text-shadow:0 2px 10px #000;opacity:0;transition:opacity .5s;pointer-events:none;padding:0 16px;z-index:4}
 #cap.on{opacity:1}
 #skip{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);right:12px;z-index:6}
+#nav{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);left:12px;display:flex;gap:8px;z-index:6}
 #replay{position:fixed;bottom:calc(env(safe-area-inset-bottom,0px) + 14px);right:12px;z-index:6}
 .hidden{display:none!important}
 .h{position:fixed;top:-12vh;pointer-events:none;z-index:7;animation:fall linear 3 both}
@@ -41,6 +42,7 @@ button.small{font-size:15px;padding:8px 16px;box-shadow:none;background:rgba(0,0
 <body>
 <canvas id="c"></canvas>
 <div id="cap"></div>
+<div id="nav" class="hidden"><button id="prev" class="small">◀ Prev</button><button id="next" class="small">Next ▶</button></div>
 <button id="skip" class="small hidden">Skip tour ▸</button>
 <button id="replay" class="small hidden">Replay ↻</button>
 
@@ -248,8 +250,8 @@ const her=avatar({skin:0xf3c6a5,top:0xd6336c,bottom:0xd6336c,hair:0x3a1f17,eye:0
 const him=avatar({skin:0xe3b18a,top:0x1f2a44,bottom:0x1b1f2e,hair:0x1c1410,eye:0x3b2a1e,shoe:0x15151a});
 function arms(a,x,e,yw){a.shL.rotation.set(x,yw,-.06);a.shR.rotation.set(x,-yw,.06);a.elL.rotation.x=a.elR.rotation.x=e}
 function rest(a){arms(a,0,-.12,0);a.hipL.rotation.x=a.hipR.rotation.x=a.knL.rotation.x=a.knR.rotation.x=0;a.up.rotation.x=0;a.head.rotation.set(0,0,0);a.g.position.y=0}
-function swing(a,t){const s=Math.sin(t),c=Math.cos(t);a.shL.rotation.set(s*.55,0,-.06);a.shR.rotation.set(-s*.55,0,.06);a.elL.rotation.x=a.elR.rotation.x=-.3;
-  a.hipL.rotation.x=-s*.6;a.hipR.rotation.x=s*.6;a.knL.rotation.x=Math.max(0,c)*.9;a.knR.rotation.x=Math.max(0,-c)*.9;a.up.rotation.x=.05;a.g.position.y=Math.abs(s)*.025}
+function swing(a,t,w){w=w==null?1:w;const s=Math.sin(t)*w,c=Math.cos(t);a.shL.rotation.set(s*.55,0,-.06);a.shR.rotation.set(-s*.55,0,.06);a.elL.rotation.x=a.elR.rotation.x=-.12-.18*w;
+  a.hipL.rotation.x=-s*.6;a.hipR.rotation.x=s*.6;a.knL.rotation.x=Math.max(0,c)*.9*w;a.knR.rotation.x=Math.max(0,-c)*.9*w;a.up.rotation.x=.05*w;a.g.position.y=Math.abs(s)*.025}
 function turnTo(a,ang,k){let d=ang-a.g.rotation.y;d=Math.atan2(Math.sin(d),Math.cos(d));a.g.rotation.y+=d*Math.min(1,k)}
 const labels=[];
 function lab(av,txt){const c=document.createElement('canvas');c.width=256;c.height=64;const x=c.getContext('2d');
@@ -281,53 +283,79 @@ function dodge(e){if(e&&e.cancelable)e.preventDefault();no.textContent=msgs[Math
 ['pointerenter','pointerdown','click','focus'].forEach(ev=>no.addEventListener(ev,dodge));
 no.addEventListener('touchstart',dodge,{passive:false});
 
-/* ---------- timeline (scroll to walk) ---------- */
+/* ---------- timeline (smooth spline + controlled walk) ---------- */
 const MEET=-41,HX=.24;
 const stops=[0,3,4,7,8,11,12].map(i=>{const f=frames[i];return{x:f.side*2.6,z:f.z,face:f.side<0?-PI/2:PI/2,wx:f.side*3.85}});
 const pts=[{x:0,z:4}].concat(stops.map(q=>({x:q.x,z:q.z})),[{x:-HX,z:MEET}]);
-const cd=[0];for(let i=1;i<pts.length;i++)cd.push(cd[i-1]+Math.hypot(pts[i].x-pts[i-1].x,pts[i].z-pts[i-1].z));
-const total=cd[cd.length-1],stopD=cd.slice(1,-1);
-function pathAt(d){let i=1;while(i<cd.length-1&&d>cd[i])i++;const a=pts[i-1],b=pts[i],f=clamp((d-cd[i-1])/(cd[i]-cd[i-1]||1),0,1);
-  return{x:a.x+(b.x-a.x)*f,z:a.z+(b.z-a.z)*f,dx:b.x-a.x,dz:b.z-a.z}}
-let phase='idle',pt=0,pend=0,D=0,dT=0,lastIn=0,hint=true,spotT=0,atStop=-1;
+const curve=new THREE.CatmullRomCurve3(pts.map(p=>new THREE.Vector3(p.x,0,p.z)),false,'centripetal',.5);
+const DIV=(pts.length-1)*100;curve.arcLengthDivisions=DIV;curve.updateArcLengths();
+const lengths=curve.getLengths(DIV),total=lengths[DIV],stopD=stops.map((_,i)=>lengths[(i+1)*100]);
+function pathAt(d){const u=clamp(d/total,0,1),p=curve.getPointAt(u),t=curve.getTangentAt(u);return{x:clamp(p.x,-3.3,3.3),z:p.z,dx:t.x,dz:t.z}}
+let phase='idle',pt=0,pend=0,D=0,dT=0,spd=0,walkPhase=0,walkW=0,himWalk=0,lookBlend=0,lookStop=0,lastIn=0,hint=true,spotT=0,atStop=-1,touching=false;
 const go=p=>{phase=p;pt=0};
 function reset(){her.g.position.set(0,0,4);her.g.rotation.set(0,PI,0);him.g.position.set(HX,0,-44.2);him.g.rotation.set(0,0,0);him.g.scale.setScalar(.001);him.g.visible=false;
-  rest(her);rest(him);labels.forEach(l=>l.visible=true);document.querySelectorAll('.h').forEach(h=>h.remove());spotT=0;D=dT=0;hint=true;atStop=-1;sign.visible=false;sign.material.opacity=0;
-  ['q','skip','replay'].forEach(i=>$(i).classList.add('hidden'));no.removeAttribute('style');no.textContent='No';yes.style.transform='';dodges=0}
+  rest(her);rest(him);labels.forEach(l=>l.visible=true);document.querySelectorAll('.h').forEach(h=>h.remove());
+  spotT=0;D=dT=spd=walkPhase=walkW=himWalk=lookBlend=0;lookStop=0;hint=true;atStop=-1;sign.visible=false;sign.material.opacity=0;
+  ['q','skip','nav','replay'].forEach(i=>$(i).classList.add('hidden'));no.removeAttribute('style');no.textContent='No';yes.style.transform='';dodges=0}
 reset();
-function startTour(){D=dT=0;hint=true;go('tour');$('skip').classList.remove('hidden');cap('scroll or swipe to walk through our memories 📸')}
-function spawnHim(){$('skip').classList.add('hidden');rest(her);spotT=0;atStop=-1;go('meet');cap('wait… who’s that? 👀');him.g.visible=true;puff(ST,new THREE.Vector3(HX,1.2,-44.2),16,1.4,.5)}
+function startTour(){D=dT=spd=walkW=lookBlend=0;hint=true;go('tour');$('skip').classList.remove('hidden');$('nav').classList.remove('hidden');cap('scroll, swipe, arrow keys or Prev/Next to walk 📸')}
+function spawnHim(){$('skip').classList.add('hidden');$('nav').classList.add('hidden');held.clear();rest(her);spotT=0;atStop=-1;himWalk=0;go('meet');cap('wait… who’s that? 👀');him.g.visible=true;puff(ST,new THREE.Vector3(HX,1.2,-44.2),16,1.4,.5)}
 $('go').onclick=()=>{lab(her,CONFIG.herName||'Her');lab(him,CONFIG.hisName||'Him');$('setup').classList.add('hidden');startTour()};
-$('skip').onclick=()=>{D=dT=total;her.g.position.set(-HX,0,MEET);her.g.rotation.y=PI;spawnHim()};
+$('skip').onclick=()=>{D=dT=total;spd=walkW=0;const p=pathAt(total);her.g.position.set(p.x,0,p.z);her.g.rotation.y=PI;spawnHim()};
 $('replay').onclick=()=>{reset();startTour()};
+$('next').onclick=()=>{if(phase!=='tour')return;lastIn=performance.now();const nxt=stopD.find(d=>d>dT+.15);dT=nxt!=null?nxt:total};
+$('prev').onclick=()=>{if(phase!=='tour')return;lastIn=performance.now();const prev=[...stopD].reverse().find(d=>d<dT-.15);dT=prev!=null?prev:0};
 yes.onclick=()=>{$('q').classList.add('hidden');confetti();cap('');labels.forEach(l=>l.visible=false);go('kiss')};
-/* manual scrolling: wheel, swipe or arrow keys walk her along the gallery */
+/* controlled input: normalized wheel, smooth swipe, held keys (WASD/Arrows), and Prev/Next */
 function nudge(v){if(phase!=='tour')return;dT=clamp(dT+v,0,total);lastIn=performance.now()}
-addEventListener('wheel',e=>{if(phase==='tour'){e.preventDefault();nudge(e.deltaY*.012)}},{passive:false});
+addEventListener('wheel',e=>{if(phase!=='tour')return;e.preventDefault();
+  const dy=e.deltaMode===1?e.deltaY*28:e.deltaMode===2?e.deltaY*320:e.deltaY;
+  nudge(clamp(dy*.0055,-1.1,1.1))},{passive:false});
 let ty=null;
-addEventListener('touchstart',e=>{ty=e.touches[0].clientY},{passive:true});
-addEventListener('touchmove',e=>{if(phase!=='tour'||ty==null)return;e.preventDefault();const y=e.touches[0].clientY;nudge((ty-y)*.03);ty=y},{passive:false});
+addEventListener('touchstart',e=>{ty=e.touches[0].clientY;touching=true},{passive:true});
+addEventListener('touchmove',e=>{if(phase!=='tour'||ty==null)return;e.preventDefault();const y=e.touches[0].clientY;nudge(clamp((ty-y)*.022,-1.2,1.2));ty=y},{passive:false});
+addEventListener('touchend',()=>{touching=false;ty=null},{passive:true});
+addEventListener('touchcancel',()=>{touching=false;ty=null},{passive:true});
+const held=new Set();
+const fwdKeys=new Set(['ArrowDown','ArrowRight','PageDown',' ','s','S','d','D']);
+const backKeys=new Set(['ArrowUp','ArrowLeft','PageUp','w','W','a','A']);
 addEventListener('keydown',e=>{if(phase!=='tour')return;
-  if(['ArrowDown','ArrowRight','PageDown',' '].includes(e.key)){e.preventDefault();nudge(1.2)}
-  else if(['ArrowUp','ArrowLeft','PageUp'].includes(e.key)){e.preventDefault();nudge(-1.2)}});
+  if(fwdKeys.has(e.key)||backKeys.has(e.key)){e.preventDefault();held.add(e.key);lastIn=performance.now()}});
+addEventListener('keyup',e=>held.delete(e.key));
+addEventListener('blur',()=>held.clear());
 
 const clock=new THREE.Clock();
 function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05),t=clock.elapsedTime;pt+=dt;
   const hp=her.g.position,mp=him.g.position;
   if(phase==='tour'){
-    if(performance.now()-lastIn>350){let bd=1e9,bi=0;stopD.forEach((d,i)=>{const e=Math.abs(dT-d);if(e<bd){bd=e;bi=i}});if(bd<1.6)dT=stopD[bi];else if(total-dT<1.6)dT=total}
+    let keyDir=0;for(const k of held){if(fwdKeys.has(k))keyDir+=1;if(backKeys.has(k))keyDir-=1}
+    if(keyDir!==0){dT=clamp(dT+clamp(keyDir,-1,1)*2.35*dt,0,total);lastIn=performance.now()}
+    else if(!touching&&performance.now()-lastIn>450){let bd=1e9,bi=0;stopD.forEach((d,i)=>{const e=Math.abs(dT-d);if(e<bd){bd=e;bi=i}});
+      if(bd<1.25)dT=stopD[bi];else if(total-dT<1.25)dT=total}
     if(hint&&dT>.6){hint=false;cap('')}
-    const diff=dT-D,sp=clamp(diff*3,-3,3);D=Math.abs(diff)<.01?dT:D+sp*dt;
-    const p=pathAt(D);hp.x=p.x;hp.z=p.z;const mv=Math.abs(sp)>.25;
-    let near=-1;stopD.forEach((d,i)=>{if(Math.abs(D-d)<.05)near=i});
-    if(mv){turnTo(her,Math.atan2(p.dx,p.dz)+(sp<0?PI:0),9*dt);swing(her,t*7.5*clamp(Math.abs(sp)/3,.5,1))}
-    else if(near>=0){rest(her);turnTo(her,stops[near].face,8*dt);her.head.rotation.x=-.1}
-    else rest(her);
-    atStop=(!mv&&near>=0)?near:-1;spotT=atStop>=0?1.1:0;if(atStop>=0)spot.position.set(Math.sign(stops[atStop].x)*3,4,stops[atStop].z);
-    if(D>=total-.02&&dT>=total-.02)spawnHim()}
-  else if(phase==='meet'){him.g.scale.setScalar(Math.max(.001,ease(pt/.7)));turnTo(her,PI,6*dt);
-    if(mp.z<MEET){mp.z+=2.2*dt;swing(him,t*7.5)}else{mp.z=MEET;rest(him);go('turn')}}
-  else if(phase==='turn'){sign.visible=true;sign.material.opacity=ease(pt/.9);turnTo(her,PI/2,7*dt);turnTo(him,-PI/2,7*dt);
+    const desiredSp=clamp((dT-D)*3,-2.5,2.5);
+    spd+=(desiredSp-spd)*(1-Math.exp(-9*dt));
+    if(Math.abs(dT-D)<.005&&Math.abs(spd)<.02){D=dT;spd=0}else D=clamp(D+spd*dt,0,total);
+    const p=pathAt(D);hp.x=p.x;hp.z=p.z;
+    const speedMag=Math.abs(spd);
+    walkW+=(clamp(speedMag/.55,0,1)-walkW)*(1-Math.exp(-12*dt));
+    if(walkW>.01){walkPhase+=Math.max(speedMag,.35)*3.1*dt;swing(her,walkPhase,walkW)}else rest(her);
+    let near=-1;stopD.forEach((d,i)=>{if(Math.abs(D-d)<.14)near=i});
+    if(speedMag>.12){
+      turnTo(her,Math.atan2(p.dx,p.dz)+(spd<0?PI:0),1-Math.exp(-8*dt));
+      her.head.rotation.x+=(0-her.head.rotation.x)*(1-Math.exp(-8*dt));
+    }else if(near>=0){
+      turnTo(her,stops[near].face,1-Math.exp(-7*dt));
+      her.head.rotation.x+=(-.1-her.head.rotation.x)*(1-Math.exp(-7*dt));
+    }
+    atStop=(speedMag<=.22&&near>=0)?near:-1;
+    if(atStop>=0)lookStop=atStop;
+    lookBlend+=((atStop>=0?1:0)-lookBlend)*(1-Math.exp(-5*dt));
+    spotT=atStop>=0?1.1:0;if(atStop>=0)spot.position.set(Math.sign(stops[atStop].x)*3,4,stops[atStop].z);
+    if(D>=total-.03&&dT>=total-.03&&speedMag<.15)spawnHim()}
+  else if(phase==='meet'){him.g.scale.setScalar(Math.max(.001,ease(pt/.7)));turnTo(her,PI,1-Math.exp(-6*dt));
+    if(mp.z<MEET){mp.z=Math.min(MEET,mp.z+2.2*dt);himWalk+=2.2*3.1*dt;swing(him,himWalk,1)}else{mp.z=MEET;rest(him);go('turn')}}
+  else if(phase==='turn'){sign.visible=true;sign.material.opacity=ease(pt/.9);turnTo(her,PI/2,1-Math.exp(-7*dt));turnTo(him,-PI/2,1-Math.exp(-7*dt));
     if(pt>1.1){go('question');cap('');$('q').classList.remove('hidden')}}
   else if(phase==='kiss'){const k=ease(pt/1.2),l=ease((pt-.8)/1.2);
     arms(her,-2*k,-.12-.3*k,.35*k);arms(him,-.95*k,-.12-.45*k,.42*k);
@@ -335,14 +363,16 @@ function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.
     her.head.rotation.set(-.12*l,-.15*l,0);him.head.rotation.set(.08*l,.15*l,0);
     if(pt>1.8){pend-=dt;if(pend<=0){pend=.22;puff(HT,new THREE.Vector3(0,2.0,MEET),1,.4,.8)}}
     if(pt>5)$('replay').classList.remove('hidden')}
-  spot.intensity+=(spotT-spot.intensity)*Math.min(1,dt*6);
-  /* camera sits behind her and looks at the photo she faces; in the hall it frames the couple and the big question */
+  spot.intensity+=(spotT-spot.intensity)*(1-Math.exp(-6*dt));
+  /* camera sits behind her and smoothly blends gaze between the hall and the framed photo */
   let camT,lkT;
   if(phase==='idle'||phase==='tour'){
-    let d=her.g.rotation.y-camYaw;d=Math.atan2(Math.sin(d),Math.cos(d));camYaw+=d*Math.min(1,3*dt);
+    let d=her.g.rotation.y-camYaw;d=Math.atan2(Math.sin(d),Math.cos(d));camYaw+=d*(1-Math.exp(-4.5*dt));
     const fx=Math.sin(camYaw),fz=Math.cos(camYaw);
     camT=new THREE.Vector3(clamp(hp.x-fx*2.3,-3.6,3.6),2,clamp(hp.z-fz*2.3,-44,9.5));
-    lkT=atStop>=0?new THREE.Vector3(stops[atStop].wx,2.85,stops[atStop].z):new THREE.Vector3(hp.x+fx*3,1.8,hp.z+fz*3)}
+    const fwdLk=new THREE.Vector3(hp.x+fx*3,1.8,hp.z+fz*3);
+    const picLk=new THREE.Vector3(stops[lookStop].wx,2.85,stops[lookStop].z);
+    lkT=fwdLk.lerp(picLk,lookBlend)}
   else{const asp=innerWidth/innerHeight,extra=asp<1?(1-asp)*5:0;camT=new THREE.Vector3(0,1.7,MEET+4.2+extra);lkT=new THREE.Vector3(0,1.6,MEET)}
   cam.position.lerp(camT,1-Math.exp(-5*dt));tg.lerp(lkT,1-Math.exp(-6*dt));cam.lookAt(tg);
   stepParts(dt);R.render(S,cam)}
