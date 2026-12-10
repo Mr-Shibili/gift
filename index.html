@@ -11,16 +11,16 @@
 box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--card:rgba(32,14,26,.9);--ink:#fff0f5;--soft:#3d1a2d;--line:#6b3350}}
 :root[data-theme="dark"]{--card:rgba(32,14,26,.9);--ink:#fff0f5;--soft:#3d1a2d;--line:#6b3350}
-html{scroll-padding-top:env(safe-area-inset-top,0px)}
-html,body{height:100%;margin:0;overflow:hidden;background:#1a0d16;font-family:'Fredoka','Trebuchet MS',system-ui,sans-serif;color:#fff}
-canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+html{scroll-padding-top:env(safe-area-inset-top,0px);overscroll-behavior:none}
+html,body{height:100%;margin:0;overflow:hidden;background:#1a0d16;font-family:'Fredoka','Trebuchet MS',system-ui,sans-serif;color:#fff;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
 .card{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(92vw,400px);background:var(--card);color:var(--ink);border-radius:22px;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,.5);text-align:center;z-index:5}
 .card h1{margin:0 0 6px;font-size:26px}
 .card p{margin:0 0 14px;font-size:15px;opacity:.8}
 label{display:block;text-align:left;font-size:14px;font-weight:600;margin:10px 0 4px}
 input[type=text]{width:100%;box-sizing:border-box;padding:11px 13px;border-radius:12px;border:2px solid var(--line);background:var(--soft);color:var(--ink);font:inherit;font-size:16px}
 input[type=file]{width:100%;font:inherit;font-size:14px;color:var(--ink)}
-button{font:inherit;font-weight:700;font-size:18px;border:0;border-radius:999px;padding:12px 26px;cursor:pointer;background:var(--accent);color:#fff;box-shadow:0 6px 18px rgba(255,61,113,.45);transition:transform .15s,left .2s,top .2s}
+button{font:inherit;font-weight:700;font-size:18px;border:0;border-radius:999px;padding:12px 26px;cursor:pointer;background:var(--accent);color:#fff;box-shadow:0 6px 18px rgba(255,61,113,.45);transition:transform .15s,left .2s,top .2s;touch-action:manipulation}
 button:focus-visible,input:focus-visible{outline:3px solid #ffd166;outline-offset:2px}
 button.small{font-size:15px;padding:8px 16px;box-shadow:none;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.4)}
 #go{width:100%;margin-top:18px}
@@ -299,30 +299,65 @@ function reset(){her.g.position.set(0,0,4);her.g.rotation.set(0,PI,0);him.g.posi
   ['q','skip','nav','replay'].forEach(i=>$(i).classList.add('hidden'));no.removeAttribute('style');no.textContent='No';yes.style.transform='';dodges=0}
 reset();
 function startTour(){D=dT=spd=walkW=lookBlend=0;hint=true;go('tour');$('skip').classList.remove('hidden');$('nav').classList.remove('hidden');cap('scroll, swipe, arrow keys or Prev/Next to walk 📸')}
-function spawnHim(){$('skip').classList.add('hidden');$('nav').classList.add('hidden');held.clear();rest(her);spotT=0;atStop=-1;himWalk=0;go('meet');cap('wait… who’s that? 👀');him.g.visible=true;puff(ST,new THREE.Vector3(HX,1.2,-44.2),16,1.4,.5)}
+function spawnHim(){$('skip').classList.add('hidden');$('nav').classList.add('hidden');held.clear();touching=false;touchId=null;touchVel=0;rest(her);spotT=0;atStop=-1;himWalk=0;go('meet');cap('wait… who’s that? 👀');him.g.visible=true;puff(ST,new THREE.Vector3(HX,1.2,-44.2),16,1.4,.5)}
 $('go').onclick=()=>{lab(her,CONFIG.herName||'Her');lab(him,CONFIG.hisName||'Him');$('setup').classList.add('hidden');startTour()};
 $('skip').onclick=()=>{D=dT=total;spd=walkW=0;const p=pathAt(total);her.g.position.set(p.x,0,p.z);her.g.rotation.y=PI;spawnHim()};
 $('replay').onclick=()=>{reset();startTour()};
 $('next').onclick=()=>{if(phase!=='tour')return;lastIn=performance.now();const nxt=stopD.find(d=>d>dT+.15);dT=nxt!=null?nxt:total};
 $('prev').onclick=()=>{if(phase!=='tour')return;lastIn=performance.now();const prev=[...stopD].reverse().find(d=>d<dT-.15);dT=prev!=null?prev:0};
 yes.onclick=()=>{$('q').classList.add('hidden');confetti();cap('');labels.forEach(l=>l.visible=false);go('kiss')};
-/* controlled input: normalized wheel, smooth swipe, held keys (WASD/Arrows), and Prev/Next */
+/* controlled input: normalized wheel, 1:1 anchor-based touch drag + flick, held keys, and Prev/Next */
 function nudge(v){if(phase!=='tour')return;dT=clamp(dT+v,0,total);lastIn=performance.now()}
 addEventListener('wheel',e=>{if(phase!=='tour')return;e.preventDefault();
   const dy=e.deltaMode===1?e.deltaY*28:e.deltaMode===2?e.deltaY*320:e.deltaY;
   nudge(clamp(dy*.0055,-1.1,1.1))},{passive:false});
-let ty=null;
-addEventListener('touchstart',e=>{ty=e.touches[0].clientY;touching=true},{passive:true});
-addEventListener('touchmove',e=>{if(phase!=='tour'||ty==null)return;e.preventDefault();const y=e.touches[0].clientY;nudge(clamp((ty-y)*.022,-1.2,1.2));ty=y},{passive:false});
-addEventListener('touchend',()=>{touching=false;ty=null},{passive:true});
-addEventListener('touchcancel',()=>{touching=false;ty=null},{passive:true});
+let touchId=null,touchStartY=0,touchStartD=0,lastTouchY=0,lastTouchT=0,touchVel=0;
+function findTouch(list,id){for(let i=0;i<list.length;i++)if(list[i].identifier===id)return list[i];return null}
+function endTouch(e){
+  if(touchId===null)return;
+  const t=e.changedTouches?findTouch(e.changedTouches,touchId):null;
+  if(e.type==='touchcancel'||t){
+    if(phase==='tour'){
+      if(Math.abs(touchVel)>420){
+        if(touchVel>0){const nxt=stopD.find(d=>d>D+.2);dT=nxt!=null?nxt:total}
+        else{const prv=[...stopD].reverse().find(d=>d<D-.2);dT=prv!=null?prv:0}
+      }else{
+        let bd=1e9,bi=0;stopD.forEach((d,i)=>{const df=Math.abs(D-d);if(df<bd){bd=df;bi=i}});
+        if(bd<1.1)dT=stopD[bi];
+        else if(total-D<1.1)dT=total;
+        else dT=clamp(D+clamp(spd*.12,-.3,.3),0,total);
+      }
+    }
+    touching=false;touchId=null;touchVel=0;lastIn=performance.now();
+  }
+}
+addEventListener('touchstart',e=>{
+  if(phase!=='tour'||touchId!==null)return;
+  if(e.target&&e.target.closest&&e.target.closest('button,input,.card,#q'))return;
+  const t=e.changedTouches[0];if(!t)return;
+  touchId=t.identifier;touching=true;touchStartY=lastTouchY=t.clientY;touchStartD=D;dT=D;
+  lastTouchT=performance.now();touchVel=0;lastIn=lastTouchT;
+},{passive:true});
+addEventListener('touchmove',e=>{
+  if(phase!=='tour'||touchId===null)return;
+  const t=findTouch(e.touches,touchId);if(!t)return;
+  e.preventDefault();
+  const now=performance.now(),y=t.clientY,dtMs=Math.max(8,now-lastTouchT);
+  const scale=10/clamp(innerHeight,480,1000);
+  dT=clamp(touchStartD+(touchStartY-y)*scale,0,total);
+  const instVel=(lastTouchY-y)/(dtMs/1000);
+  touchVel=touchVel*.45+instVel*.55;
+  lastTouchY=y;lastTouchT=now;lastIn=now;
+},{passive:false});
+addEventListener('touchend',endTouch,{passive:true});
+addEventListener('touchcancel',endTouch,{passive:true});
 const held=new Set();
 const fwdKeys=new Set(['ArrowDown','ArrowRight','PageDown',' ','s','S','d','D']);
 const backKeys=new Set(['ArrowUp','ArrowLeft','PageUp','w','W','a','A']);
 addEventListener('keydown',e=>{if(phase!=='tour')return;
   if(fwdKeys.has(e.key)||backKeys.has(e.key)){e.preventDefault();held.add(e.key);lastIn=performance.now()}});
 addEventListener('keyup',e=>held.delete(e.key));
-addEventListener('blur',()=>held.clear());
+addEventListener('blur',()=>{held.clear();touching=false;touchId=null;touchVel=0});
 
 const clock=new THREE.Clock();
 function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.05),t=clock.elapsedTime;pt+=dt;
@@ -333,8 +368,9 @@ function tick(){requestAnimationFrame(tick);const dt=Math.min(clock.getDelta(),.
     else if(!touching&&performance.now()-lastIn>450){let bd=1e9,bi=0;stopD.forEach((d,i)=>{const e=Math.abs(dT-d);if(e<bd){bd=e;bi=i}});
       if(bd<1.25)dT=stopD[bi];else if(total-dT<1.25)dT=total}
     if(hint&&dT>.6){hint=false;cap('')}
-    const desiredSp=clamp((dT-D)*3,-2.5,2.5);
-    spd+=(desiredSp-spd)*(1-Math.exp(-9*dt));
+    const gain=touching?5:3,maxSp=touching?3.6:2.5,resp=touching?18:9;
+    const desiredSp=clamp((dT-D)*gain,-maxSp,maxSp);
+    spd+=(desiredSp-spd)*(1-Math.exp(-resp*dt));
     if(Math.abs(dT-D)<.005&&Math.abs(spd)<.02){D=dT;spd=0}else D=clamp(D+spd*dt,0,total);
     const p=pathAt(D);hp.x=p.x;hp.z=p.z;
     const speedMag=Math.abs(spd);
